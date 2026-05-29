@@ -1,0 +1,424 @@
+import streamlit as st
+import pandas as pd
+from datetime import datetime
+import os
+import calendar
+
+# 1. 페이지 설정
+st.set_page_config(
+    page_title="수룡이와 함께하는 맞춤형 다이어트",
+    page_icon="🐉",
+    layout="centered"
+)
+
+LOG_FILE = "diet_exercise_log.csv"
+GROW_FILE = "suryong_growth.csv"
+PROFILE_FILE = "user_profile.csv"
+LOGO_FILE = "icon.png"  # 로고 이미지 파일명
+
+# --- 공통 함수 정의 ---
+def calculate_bmi(weight, height):
+    h = height / 100
+    return round(weight / (h ** 2), 1)
+
+def calculate_bmr(weight, height, age, gender):
+    if gender == "남자":
+        return round(10 * weight + 6.25 * height - 5 * age + 5)
+    return round(10 * weight + 6.25 * height - 5 * age - 161)
+
+def calculate_tdee(bmr, activity):
+    factors = {
+        "거의 안 움직임": 1.2,
+        "가벼운 활동": 1.375,
+        "보통": 1.55,
+        "활발함": 1.725,
+        "매우 활발": 1.9
+    }
+    return round(bmr * factors[activity])
+
+# [요구사항 반영] 경험치에 따른 진화 단계 및 이미지 파일명 매핑
+def get_level(exp):
+    if exp < 50:
+        return 1, "🥚 알 수룡이", "a.png"
+    elif exp < 120:
+        return 2, "🐣 아기 수룡이", "b.png"
+    elif exp < 220:
+        return 3, "🐉 성장한 수룡이", "c.png"
+    else:
+        return 4, "👑 전설의 수룡이", "d.png"
+
+def load_exp():
+    if os.path.exists(GROW_FILE):
+        df = pd.read_csv(GROW_FILE)
+        return int(df["경험치"].iloc[-1])
+    return 0
+
+def save_exp(exp):
+    df = pd.DataFrame([{"경험치": exp}])
+    df.to_csv(GROW_FILE, index=False, encoding="utf-8-sig")
+
+def load_profile():
+    if os.path.exists(PROFILE_FILE):
+        df = pd.read_csv(PROFILE_FILE)
+        return df.iloc[-1].to_dict()
+    return {}
+
+def save_profile(profile):
+    df = pd.DataFrame([profile])
+    df.to_csv(PROFILE_FILE, index=False, encoding="utf-8-sig")
+
+# 데이터셋
+foods = {
+    "김밥": {"calorie": 450, "type": "한식", "is_healthy": True},
+    "참치김밥": {"calorie": 500, "type": "한식", "is_healthy": True},
+    "치즈김밥": {"calorie": 530, "type": "한식", "is_healthy": False},
+    "샐러드": {"calorie": 250, "type": "가벼운식단", "is_healthy": True},
+    "닭가슴살": {"calorie": 165, "type": "단백질", "is_healthy": True},
+    "고구마": {"calorie": 130, "type": "가벼운식단", "is_healthy": True},
+    "현미밥": {"calorie": 320, "type": "한식", "is_healthy": True},
+    "라면": {"calorie": 500, "type": "분식", "is_healthy": False},
+    "불닭볶음면": {"calorie": 530, "type": "분식", "is_healthy": False},
+    "짜장면": {"calorie": 700, "type": "중식", "is_healthy": False},
+    "짬뽕": {"calorie": 650, "type": "중식", "is_healthy": False},
+    "햄버거": {"calorie": 550, "type": "패스트푸드", "is_healthy": False},
+    "치킨": {"calorie": 700, "type": "패스트푸드", "is_healthy": False},
+    "피자": {"calorie": 800, "type": "패스트푸드", "is_healthy": False},
+    "떡볶이": {"calorie": 450, "type": "분식", "is_healthy": False},
+    "순대": {"calorie": 300, "type": "분식", "is_healthy": False},
+    "계란": {"calorie": 80, "type": "단백질", "is_healthy": True},
+    "바나나": {"calorie": 90, "type": "간식", "is_healthy": True},
+    "사과": {"calorie": 100, "type": "간식", "is_healthy": True},
+    "요거트": {"calorie": 120, "type": "간식", "is_healthy": True},
+    "연어": {"calorie": 250, "type": "단백질", "is_healthy": True},
+    "스테이크": {"calorie": 600, "type": "단백질", "is_healthy": True},
+    "파스타": {"calorie": 650, "type": "양식", "is_healthy": False},
+    "샌드위치": {"calorie": 400, "type": "간단식", "is_healthy": True},
+    "초밥": {"calorie": 500, "type": "일식", "is_healthy": True}
+}
+
+
+# --- 페이지 1: 메인 다이어리 ---
+def show_main_page():
+    log_col1, log_col2 = st.columns([1, 4])
+    with log_col1:
+        if os.path.exists(LOGO_FILE):
+            st.image(LOGO_FILE, use_container_width=True)
+        else:
+            st.info("🐉 LOGO")
+    with log_col2:
+        st.title("핏메이트")
+        st.caption("식단과 운동 기록을 매일 누적하는 수룡이 다이어트 다이어리")
+
+    st.divider()
+
+    profile = load_profile()
+
+    st.header("👤 사용자 정보 입력")
+    name = st.text_input("이름", value=profile.get("이름", ""))
+
+    gender_options = ["여자", "남자"]
+    gender = st.selectbox(
+        "성별", gender_options,
+        index=gender_options.index(profile.get("성별", "여자"))
+    )
+
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        age = st.number_input("나이", min_value=1, step=1, value=int(profile.get("나이", 20)))
+    with col2:
+        height = st.number_input("키(cm)", min_value=1.0, value=float(profile.get("키(cm)", 165.0)))
+    with col3:
+        weight = st.number_input("몸무게(kg)", min_value=1.0, value=float(profile.get("몸무게(kg)", 60.0)))
+
+    activity_options = ["거의 안 움직임", "가벼운 활동", "보통", "활발함", "매우 활발"]
+    activity = st.selectbox("활동량", activity_options, index=activity_options.index(profile.get("활동량", "보통")))
+
+    goal_options = ["감량", "유지", "근육증가"]
+    goal = st.selectbox("목표", goal_options, index=goal_options.index(profile.get("목표", "감량")))
+
+    allergy = st.text_input("알레르기 음식", value=profile.get("알레르기 음식", "없음"))
+    dislike = st.text_input("싫어하는 음식", value=profile.get("싫어하는 음식", "없음"))
+
+    food_style_options = ["한식", "가벼운식단", "단백질", "간단식", "분식", "중식", "양식", "일식", "간식", "패스트푸드"]
+    food_style = st.selectbox("선호 식단", food_style_options, index=food_style_options.index(profile.get("선호 식단", "한식")))
+
+    save_profile({
+        "이름": name, "성별": gender, "나이": age, "키(cm)": height, "몸무게(kg)": weight,
+        "활동량": activity, "목표": goal, "알레르기 음식": allergy, "싫어하는 음식": dislike, "선호 식단": food_style
+    })
+
+    user_bmi = calculate_bmi(weight, height)
+    user_bmr = calculate_bmr(weight, height, age, gender)
+    user_tdee = calculate_tdee(user_bmr, activity)
+
+    if goal == "감량":
+        daily_calorie = user_tdee - 300
+    elif goal == "근육증가":
+        daily_calorie = user_tdee + 300
+    else:
+        daily_calorie = user_tdee
+
+    st.divider()
+
+    st.header("🍽️ 오늘 먹은 음식 기록")
+    selected_foods = st.multiselect("오늘 어떤 음식을 드셨나요?", list(foods.keys()))
+
+    total = 0
+    healthy_count = 0
+    unhealthy_count = 0
+
+    for food in selected_foods:
+        total += foods[food]["calorie"]
+        if foods[food]["is_healthy"]:
+            healthy_count += 1
+        else:
+            unhealthy_count += 1
+
+    if selected_foods:
+        col_h, col_uh = st.columns(2)
+        with col_h:
+            st.write("🍏 **다이어트에 좋은 식단**")
+            for food in selected_foods:
+                if foods[food]["is_healthy"]:
+                    st.write(f"- {food} ({foods[food]['calorie']} kcal)")
+        with col_uh:
+            st.write("😈 **다이어트를 방해하는 식단**")
+            for food in selected_foods:
+                if not foods[food]["is_healthy"]:
+                    st.write(f"- {food} ({foods[food]['calorie']} kcal)")
+
+    st.divider()
+
+    st.subheader("💡 분석 및 맞춤 제안 받기")
+    st.caption("정보 입력 및 오늘 먹은 음식 선택을 완료한 후 아래 버튼을 클릭하세요.")
+    
+    if "calc_submitted" not in st.session_state:
+        st.session_state.calc_submitted = False
+
+    if st.button("✨ 오늘의 다이어트 및 운동 처방 보기", type="primary"):
+        st.session_state.calc_submitted = True
+
+    if st.session_state.calc_submitted:
+        st.header("🎮 수룡이의 오늘 식단 상태")
+
+        # [요구사항 반영] 오직 '목표 칼로리' 대비 '섭취량' 기준으로만 상태 분기
+        if total == 0:
+            suryong_img = "normal_suryong.jpg"
+            suryong_msg = f"배가 고파요! 오늘 먹은 음식을 기록해주세요. 현재 BMI는 {user_bmi}입니다."
+            status_color = "info"
+        elif total < daily_calorie - 400:
+            suryong_img = "slim_suryong.jpg"
+            suryong_msg = "목표 칼로리에 비해 영양이 너무 부족해요! 수룡이가 기운 없이 홀쭉해졌어요. 🥺"
+            status_color = "warning"
+        elif total > daily_calorie + 150:
+            suryong_img = "fat_suryong.jpg"
+            suryong_msg = f"권장 목표 칼로리({daily_calorie}kcal)를 초과했어요! 수룡이가 포동포동해졌어요. 😭"
+            status_color = "error"
+        else:
+            suryong_img = "normal_suryong.jpg"
+            suryong_msg = "좋아요! 오늘 목표 칼로리에 딱 맞게 아주 건강하게 드셨네요! 👍"
+            status_color = "success"
+
+        col_char, col_info = st.columns([1, 1])
+        with col_char:
+            try:
+                st.image(suryong_img, use_container_width=True)
+            except:
+                st.error(f"⚠️ 저장소에서 '{suryong_img}' 파일을 찾을 수 없습니다.")
+
+        with col_info:
+            st.subheader(f"🐲 {name if name else '사용자'}님의 수룡이 식단 체크")
+            if status_color == "info": st.info(suryong_msg)
+            elif status_color == "error": st.error(suryong_msg)
+            elif status_color == "warning": st.warning(suryong_msg)
+            else: st.success(suryong_msg)
+
+            st.metric("나의 BMI 지수", f"{user_bmi}")
+            st.metric("목표 권장 칼로리", f"{daily_calorie} kcal")
+            st.metric("현재 섭취량", f"{total} kcal", delta=total - daily_calorie, delta_color="inverse")
+
+        st.divider()
+
+        tab1, tab2, tab3 = st.tabs(["🍱 추천 식단", "🏃 추천 운동 및 설정", "📅 나의 누적 다이어트 일지"])
+
+        with tab1:
+            st.write("✨ **수룡이가 엄선한 건강한 다이어트 추천 메뉴**")
+            recommended = [
+                f for f in foods
+                if foods[f]["type"] == food_style
+                and foods[f]["is_healthy"] == True
+                and (allergy == "없음" or allergy not in f)
+                and (dislike == "없음" or dislike not in f)
+            ]
+            if not recommended:
+                st.warning(f"선택하신 '{food_style}' 카테고리에는 다이어트 전용 추천 식단이 없습니다. 대신 클린 식단을 제공합니다!")
+                recommended = ["샐러드", "닭가슴살", "고구마", "계란", "현미밥"]
+
+            for f in recommended:
+                st.write(f"- {f}: {foods[f]['calorie']} kcal")
+
+        with tab2:
+            st.write("🏋️ **오늘 나의 상태에 딱 맞는 맞춤형 운동 프로그램**")
+            ex_col1, ex_col2, ex_col3 = st.columns(3)
+            with ex_col1:
+                place_style = st.selectbox("운동 장소 선택 🏢", ["홈트레이닝 (집)", "헬스장 (Gym)"])
+            with ex_col2:
+                target_part = st.selectbox("운동 부위 설정 🎯", ["전신", "상체 (가슴/팔)", "하체 (엉덩이/허벅지)", "코어 (복부/허리)"])
+            with ex_col3:
+                condition = st.selectbox("오늘의 컨디션 🌡️", ["컨디션 최고! 🔥", "보통이에요 🙂", "피곤하고 무거워요 😴"])
+
+            exercise_time = st.slider("오늘 실제 운동한 시간(분)", 0, 120, 30)
+            bmi_status = "고체중 (관절 보호)" if user_bmi >= 25.0 else ("저체중 (근력 강화)" if user_bmi < 18.5 else "정상 체중")
+            st.info(f"📋 분석 리포트: {bmi_status} 상태에 맞춤형 [{place_style} - {target_part}] 프로그램을 제안합니다.")
+
+            if condition == "컨디션 최고! 🔥":
+                cond_msg = "오늘은 강도 높은 운동도 가능해요!"
+                gym_set = "4세트"; home_mission = "맨몸 스쿼트 20회 + 플랭크 1분 추가 진행!"
+            elif condition == "보통이에요 🙂":
+                cond_msg = "정석 자세에 집중하면서 무리하지 않게 운동해요."
+                gym_set = "3세트"; home_mission = "영상 가이드를 80% 이상 따라 하기!"
+            else:
+                cond_msg = "오늘은 무리하지 말고 스트레칭과 가벼운 운동 위주로 해요."
+                gym_set = "2세트"; home_mission = "힘들면 앞쪽 10분만 따라 하고 휴식하기!"
+
+            st.warning(f"🌡️ 오늘의 컨디션 케어: {cond_msg}")
+
+            if place_style == "홈트레이닝 (집)":
+                st.success("🏠 오늘의 추천 홈트 영상")
+                if target_part == "전신": st.markdown("- [추천 영상 1](https://youtu.be/gSz5n4sLENI) / [추천 영상 2](https://youtu.be/dZbPtAgofwI)")
+                elif target_part == "상체 (가슴/팔)": st.markdown("- [추천 영상 1](https://youtu.be/2swcod5RYvU) / [추천 영상 2](https://youtu.be/T-bVqdhqW2U)")
+                elif target_part == "하체 (엉덩이/허벅지)": st.markdown("- [추천 영상 1](https://youtu.be/dpBYYEhdofI) / [추천 영상 2](https://youtu.be/NDsjmxTROEo)")
+                else: st.markdown("- [추천 영상 1](https://youtu.be/jpTQdM7okkI) / [추천 영상 2](https://youtu.be/iOSYLKBk894)")
+                with st.expander("ℹ️ 홈트 가이드 설명 보기"): st.write(home_mission)
+            else:
+                st.success(f"💪 오늘의 헬스장 추천 머신 루틴 ({gym_set}씩 수행)")
+                if target_part == "상체 (가슴/팔)": st.markdown("- [추천 강좌 보기](https://youtu.be/Dw8PbebpF9w)")
+                elif target_part == "하체 (엉덩이/허벅지)": st.markdown("- [추천 강좌 보기](https://youtu.be/Na0Dhue1oqk)")
+                elif target_part == "코어 (복부/허리)": st.markdown("- [추천 숏츠 1](https://youtube.com/shorts/ocMkMZya3ac) / [추천 숏츠 2](https://youtube.com/shorts/bAFDWHA7fG8)")
+                else: st.markdown("- [추천 숏츠 1](https://youtube.com/shorts/ul5GqyTSSIk) / [추천 숏츠 2](https://youtube.com/shorts/1FZYk9OyxV0)")
+
+            st.subheader("💾 오늘의 운동 기록 저장")
+            if st.button("🔥 오늘 운동 완료! 기록 저장하고 경험치 받기"):
+                new_data = {
+                    "날짜": datetime.now().strftime("%Y-%m-%d %H:%M"), "이름": name if name else "사용자",
+                    "체중(kg)": weight, "BMI": user_bmi, "목표 칼로리": daily_calorie, "오늘 섭취량": total,
+                    "운동 장소": place_style, "운동 부위": target_part, "오늘 컨디션": condition, "운동 시간(분)": exercise_time
+                }
+                df = pd.read_csv(LOG_FILE) if os.path.exists(LOG_FILE) else pd.DataFrame(columns=new_data.keys())
+                df = pd.concat([df, pd.DataFrame([new_data])], ignore_index=True)
+                df.to_csv(LOG_FILE, index=False, encoding="utf-8-sig")
+
+                old_exp = load_exp()
+                gained_exp = 0 if exercise_time == 0 else (10 if exercise_time < 20 else (20 if exercise_time < 40 else (30 if exercise_time < 60 else 40)))
+                if condition == "컨디션 최고! 🔥": gained_exp += 5
+                
+                new_exp = old_exp + gained_exp
+                save_exp(new_exp)
+                
+                old_lvl, old_lvl_n, _ = get_level(old_exp)
+                new_lvl, new_lvl_n, _ = get_level(new_exp)
+
+                st.success(f"🎉 운동 기록 저장 완료! 수룡이가 {gained_exp} XP를 얻었어요.")
+                if new_lvl > old_lvl:
+                    st.balloons()
+                    st.success(f"🎊 진화 성공! {old_lvl_n} → {new_lvl_n}")
+
+        with tab3:
+            st.write("📅 **나의 누적 다이어트 일지**")
+            if os.path.exists(LOG_FILE):
+                df_log = pd.read_csv(LOG_FILE)
+                st.dataframe(df_log.iloc[::-1], use_container_width=True)
+
+                st.subheader("📊 나의 다이어트 요약")
+                col_stat1, col_stat2, col_stat3 = st.columns(3)
+                col_stat1.metric("총 기록 수", f"{len(df_log)} 회")
+                col_stat2.metric("평균 하루 섭취 칼로리", f"{int(df_log['오늘 섭취량'].mean())} kcal")
+                total_ex = int(df_log["운동 시간(분)"].sum()) if "운동 시간(분)" in df_log.columns else 0
+                col_stat3.metric("누적 운동 시간", f"{total_ex} 분")
+
+                st.divider()
+                st.subheader("🗓️ 월별 운동 캘린더")
+                df_log["날짜"] = pd.to_datetime(df_log["날짜"], errors="coerce")
+                df_log = df_log.dropna(subset=["날짜"])
+
+                if len(df_log) > 0:
+                    latest_date = df_log["날짜"].max()
+                    years = sorted(df_log["날짜"].dt.year.unique())
+                    cal_col1, cal_col2 = st.columns(2)
+                    selected_year = cal_col1.selectbox("연도 선택", years, index=years.index(latest_date.year))
+                    selected_month = cal_col2.selectbox("월 선택", list(range(1, 13)), index=latest_date.month - 1)
+
+                    month_data = df_log[(df_log["날짜"].dt.year == selected_year) & (df_log["날짜"].dt.month == selected_month)]
+                    exercise_days = set(month_data["날짜"].dt.day)
+                    cal = calendar.monthcalendar(selected_year, selected_month)
+
+                    st.write(f"📅 {selected_year}년 {selected_month}월")
+                    days_kor = ["월", "화", "수", "목", "금", "토", "일"]
+                    header = st.columns(7)
+                    for i, d in enumerate(days_kor): header[i].markdown(f"**{d}**")
+
+                    for week in cal:
+                        cols = st.columns(7)
+                        for i, day in enumerate(week):
+                            if day == 0: cols[i].write("")
+                            elif day in exercise_days: cols[i].markdown(f"🟢 **{day}**")
+                            else: cols[i].markdown(f"{day}")
+
+                st.divider()
+                if st.checkbox("⚠️ 전체 기록 지우기"):
+                    if st.button("정말 삭제하시겠습니까?"):
+                        os.remove(LOG_FILE)
+                        st.warning("모든 다이어트 기록이 삭제되었습니다. 새로고침 해주세요.")
+            else:
+                st.info("아직 저장된 다이어트 일지가 없습니다.")
+
+
+# --- 페이지 2: 수룡이 키우기 (분리된 페이지) ---
+def show_growth_page():
+    st.title("🐉 수룡이 성장 룸")
+    st.caption("운동 기록으로 획득한 경험치($XP$)에 따라 진화하는 진짜 수룡이의 방입니다.")
+    st.divider()
+
+    exp = load_exp()
+    level, level_name, suryong_img = get_level(exp) # [요구사항 반영] a.png ~ d.png 불러오기
+
+    grow_col1, grow_col2 = st.columns([1, 1])
+
+    with grow_col1:
+        try:
+            st.image(suryong_img, use_container_width=True)
+        except:
+            st.error(f"⚠️ 수룡이 진화 이미지 파일('{suryong_img}')을 찾을 수 없습니다. 파일명을 확인해 주세요.")
+
+    with grow_col2:
+        st.subheader(f"현재 단계: {level_name}")
+        if exp >= 220:
+            st.progress(1.0)
+            st.success("🎉 축하합니다! 최종 단계인 전설의 수룡이가 완성되었습니다! 👑")
+        else:
+            next_goal = 50 if exp < 50 else 120 if exp < 120 else 220
+            st.progress(exp / next_goal)
+            st.write(f"📈 현재 누적 경험치: **{exp} XP**")
+            st.write(f"✨ 다음 진화까지 **{next_goal - exp} XP** 남았어요.")
+
+    st.divider()
+    st.write("📌 **수룡이 진화 단계 안내 (알 키우기)**")
+    st.write("- **1단계 (0 XP 이상):** 🥚 알 수룡이 `[a.png]`")
+    st.write("- **2단계 (50 XP 이상):** 🐣 아기 수룡이 `[b.png]`")
+    st.write("- **3단계 (120 XP 이상):** 🐉 성장한 수룡이 `[c.png]`")
+    st.write("- **4단계 (220 XP 이상):** 👑 전설의 수룡이 `[d.png]`")
+
+    st.divider()
+    if st.checkbox("⚠️ 수룡이 성장 기록 초기화"):
+        if st.button("수룡이 경험치 초기화"):
+            if os.path.exists(GROW_FILE):
+                os.remove(GROW_FILE)
+            st.warning("수룡이 성장 기록이 초기화되었습니다. 해당 페이지를 새로고침 해주세요.")
+
+
+# --- 멀티페이지 내비게이션 구성 ---
+pg = st.navigation([
+    st.Page(show_main_page, title="📊 다이어트 다이어리", icon="📝"),
+    st.Page(show_growth_page, title="🐉 수룡이 알 키우기", icon="🥚")
+])
+pg.run()
